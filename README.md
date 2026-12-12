@@ -13,23 +13,34 @@ observability. The worker is the thin seam: it turns a Jido JSON API into
 | `jido::health` | `{}` | `GET /api/health` |
 | `jido::memory::remember` | `{ summary }` | `POST /api/memory/remember` |
 | `jido::memory::recall` | `{ query?, limit? }` | `POST /api/memory/recall` |
-| `jido::runner::run` | `{ task, runner? }` | `POST /api/runner/run` (long: up to 10 min) |
+| `jido::runner::run` | `{ task, runner?, conversation? }` | `POST /api/runner/run` (long: up to 10 min) |
 
-`jido::runner::run` drives `Jido.Harness` → the `pi` / `codex` / `claude` CLI. The task
-carries a *task pack* (task + recalled memory + repo rules + required REPORT shape), and the
-result's `remember:` lines are written back into Jido memory. Jido is the only owner of
-long-term memory; the CLI is a stateless executor.
+`jido::runner::run` asks the Jido service to run one turn of a coding agent → the `pi` /
+`codex` / `claude` CLI. The task carries a *task pack* (task + recalled memory + repo rules +
+required REPORT shape), and the result's `remember:` lines are written back into Jido memory.
+Jido is the only owner of long-term memory; the CLI is a stateless executor.
+
+`conversation` is the key of the thread this turn belongs to (default `"default"`). Jido's
+`Session`/`Thread` is the authority on the dialog, so the same key continues the same
+conversation across calls and across a restart of the service, while `runner` only decides
+who executes the turn. The reply is the service's own envelope, so a caller also gets
+`conversation`, `thread_rev`, `session_entries` and `session_before` / `session_after` —
+enough to tell whether the turn advanced the thread.
 
 ## Configuration
 
 | Env | Default | Meaning |
 |---|---|---|
-| `JIDO_API` | `http://100.107.149.34:4703` | Base URL of the Jido app |
+| `JIDO_API` | `http://100.107.149.34:4801` | Base URL of the Jido service (`WeiYiAcc/jido-service`) |
 | `III_URL` | `ws://localhost:49134` | iii engine websocket |
 
 The Jido app must expose the four `/api/*` endpoints. They are plain JSON so any runtime
 (Rivet, Phoenix, a script) can satisfy the same contract — see
 [iii-rivet-worker](https://github.com/WeiYiAcc/iii-rivet-worker) for the A/B twin.
+
+The service lives in its own repository,
+[WeiYiAcc/jido-service](https://github.com/WeiYiAcc/jido-service), and `openapi.yaml` there is
+the contract this worker is written against: the service changes, this worker follows.
 
 ## Run it
 
