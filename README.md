@@ -1,69 +1,54 @@
 # iii-jido-worker
 
-One repository for the Jido side of the iii stack:
+An [iii](https://iii.dev) worker that exposes a **Jido** application as iii functions.
 
-| Path | What it is |
-|---|---|
-| `src/`, `iii.worker.yaml` | the [iii](https://iii.dev) worker: exposes the Jido HTTP API as `jido::*` functions |
-| `service/` | `jido_service`, the standalone Elixir service (Bandit + Plug, no Phoenix) the worker calls |
+Jido owns the long-term memory and the coding harness; iii owns the bus, the tasks and the
+observability. The worker is the thin seam: it turns a Jido JSON API into
+`jido::*` functions that any other worker, agent or bot can call.
 
-They ship together because they are one contract: the worker is a thin seam over the
-service's HTTP API, and a change on either side almost always needs the other. Pushing them
-as separate repositories meant version skew with no way to see it.
-
-## The worker
+## Functions
 
 | Function | Payload | Backend call |
 |---|---|---|
 | `jido::health` | `{}` | `GET /api/health` |
 | `jido::memory::remember` | `{ summary }` | `POST /api/memory/remember` |
 | `jido::memory::recall` | `{ query?, limit? }` | `POST /api/memory/recall` |
-| `jido::runner::run` | `{ task, runner?, conversation? }` | `POST /api/runner/run` (long: up to 10 min) |
+| `jido::runner::run` | `{ task, runner? }` | `POST /api/runner/run` (long: up to 10 min) |
 
-`JIDO_API` points at the service (default `http://127.0.0.1:4801`).
+`jido::runner::run` drives `Jido.Harness` → the `pi` / `codex` / `claude` CLI. The task
+carries a *task pack* (task + recalled memory + repo rules + required REPORT shape), and the
+result's `remember:` lines are written back into Jido memory. Jido is the only owner of
+long-term memory; the CLI is a stateless executor.
 
-## The service (`service/`)
+## Configuration
 
-Jido owns the conversation: an Agent, its Session and its Thread. The *model* is a
-replaceable `Jido.AI.InferenceClient` implementation, so `pi` / `codex` / `claude` are one
-string (`model`) apart, not three code paths.
+| Env | Default | Meaning |
+|---|---|---|
+| `JIDO_API` | `http://100.107.149.34:4703` | Base URL of the Jido app |
+| `III_URL` | `ws://localhost:49134` | iii engine websocket |
 
-| Endpoint | Purpose |
-|---|---|
-| `GET /api/health` | liveness |
-| `POST /api/memory/remember` | write a memory record (Ash + SQLite) |
-| `POST /api/memory/recall` | read recent / matching memories |
-| `POST /api/runner/run` | one conversation turn: `{ task, conversation?, model? }` |
-| `GET /api/conversation/:key` | audit: persisted `rev`, entry count, projected messages |
-| `/mcp` | ArborMCP server (stdio and HTTP), 4 memory tools |
+The Jido app must expose the four `/api/*` endpoints. They are plain JSON so any runtime
+(Rivet, Phoenix, a script) can satisfy the same contract — see
+[iii-rivet-worker](https://github.com/WeiYiAcc/iii-rivet-worker) for the A/B twin.
 
-Run it:
+## Run it
 
-```sh
-cd service
-export PATH=$HOME/.nix-profile/bin:$HOME/.local/share/mise/shims:$PATH
-export ELIXIR_ERL_OPTIONS=+fnu LIBRARY_PATH=/usr/lib64:/lib64 CPATH=/usr/include
-mix deps.get && mix compile
-mix run --no-halt          # listens on 4801
+```bash
+npm install
+npm run start          # tsx watch, needs III_URL pointing at an engine
 ```
 
-State lives in `service/data/` (SQLite memory DB + `jido_agents/` agent records). It is
-git-ignored on purpose: it holds conversation transcripts and memory records.
+Or add it through the project's Compose daemon:
 
-## Design decisions worth knowing
+```bash
+iii call compose::add worker=./workers/jido
+```
 
-- **A CLI is a model, not a runner.** `pi` / `codex` are `Jido.AI.InferenceClient`
-  implementations (`InferenceClient.CLI`), not a separate execution path. Conversation
-  state therefore stays in Jido's Thread and survives backend swaps.
-- **Output cleaning lives in the adapter.** `Jido.AI.InferenceClient`'s 24 callbacks are all
-  capability slots — there is no postprocess/clean/sanitize hook, and `Jido.Harness.TextTail`
-  only truncates bytes. So the CLI's stdout-to-completion conversion (banners, ANSI,
-  progress lines) is our responsibility: `clean_text/1` + `@noise_prefixes` in
-  `service/lib/jido_service/inference_client_cli.ex`. It is a private function, not a
-  configurable official parameter.
-- **Persistence needs an explicit revision.** `Jido.Persistence.save_agent/3` defaults
-  `revision` to 0 and `check_revision/3` requires the new revision to exceed the stored one,
-  so a plain load-modify-save always returns `{:error, :conflict}`. Always read with
-  `load_agent_with_revision/4` and save with `revision: rev + 1, expected_revision: rev`.
-- `service/lib/jido_service/tool_sources/runner.ex` is an *optional* tool source (the agent
-  does not mount it): the backend CLI does the file and command work itself.
+> When Compose starts the container it does not inherit your shell PATH. If `node`/`npm`
+> live in a version manager (mise, nvm, asdf), set `environment.PATH` on the container entry:
+> `"environment": {"PATH": "$HOME/.local/share/mise/installs/node/latest/bin:/usr/local/bin:/usr/bin:/bin"}`.
+> Without it the worker exits with `npm: command not found`.
+
+## Licence
+
+Apache-2.0.
