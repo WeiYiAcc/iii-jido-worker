@@ -1,0 +1,97 @@
+import { registerWorker } from 'iii-sdk';
+import type { RegisterFunctionFormat } from 'iii-sdk/protocol';
+
+/**
+ * jido worker — exposes the Jido app's JSON API as iii functions.
+ *
+ * The backend URL is the only thing that ties this worker to a runtime, so an
+ * A/B swap (Jido <-> Rivet) changes `JIDO_API`, not the worker's interface.
+ */
+const API = process.env.JIDO_API ?? 'http://100.107.149.34:4703';
+
+async function post(path: string, body: unknown, timeoutMs = 30_000) {
+  const res = await fetch(`${API}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await res.text();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = { raw: text };
+  }
+  if (!res.ok) {
+    throw new Error(`Jido ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+const OK: RegisterFunctionFormat = {
+  type: 'object',
+  properties: { ok: { type: 'boolean' } },
+  required: ['ok'],
+};
+
+const worker = registerWorker(process.env.III_URL ?? 'ws://localhost:49134', {
+  workerName: 'jido',
+});
+
+worker.registerFunction(
+  'jido::health',
+  async () => {
+    const res = await fetch(`${API}/api/health`, { signal: AbortSignal.timeout(5_000) });
+    return { ...(await res.json()), api: API };
+  },
+  { description: 'Probe the Jido backend behind this worker.', response_format: OK },
+);
+
+worker.registerFunction(
+  'jido::memory::remember',
+  async (payload: { summary: string }) => post('/api/memory/remember', { summary: payload.summary }),
+  {
+    description: 'Store one durable fact in Jido memory.',
+    request_format: {
+      type: 'object',
+      properties: { summary: { type: 'string', description: 'One self-contained sentence.' } },
+      required: ['summary'],
+    },
+    response_format: OK,
+  },
+);
+
+worker.registerFunction(
+  'jido::memory::recall',
+  async (payload: { query?: string; limit?: number }) => post('/api/memory/recall', payload ?? {}),
+  {
+    description: 'Recall Jido memories, newest first, optionally filtered by substring.',
+    request_format: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Substring filter.' },
+        limit: { type: 'number', description: 'How many to return (default 5).' },
+      },
+    },
+  },
+);
+
+worker.registerFunction(
+  'jido::runner::run',
+  async (payload: { task: string; runner?: string }) =>
+    post('/api/runner/run', { task: payload.task, runner: payload.runner ?? 'pi' }, 600_000),
+  {
+    description: 'Run a coding task through Jido.Harness (pi/codex/claude). Long: up to 10 minutes.',
+    request_format: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Self-contained coding task.' },
+        runner: { type: 'string', description: 'pi | codex | claude (default pi).' },
+      },
+      required: ['task'],
+    },
+  },
+);
+
+console.log(`jido worker started (api=${API})`);

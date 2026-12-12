@@ -1,0 +1,54 @@
+# iii-jido-worker
+
+An [iii](https://iii.dev) worker that exposes a **Jido** application as iii functions.
+
+Jido owns the long-term memory and the coding harness; iii owns the bus, the tasks and the
+observability. The worker is the thin seam: it turns a Jido JSON API into
+`jido::*` functions that any other worker, agent or bot can call.
+
+## Functions
+
+| Function | Payload | Backend call |
+|---|---|---|
+| `jido::health` | `{}` | `GET /api/health` |
+| `jido::memory::remember` | `{ summary }` | `POST /api/memory/remember` |
+| `jido::memory::recall` | `{ query?, limit? }` | `POST /api/memory/recall` |
+| `jido::runner::run` | `{ task, runner? }` | `POST /api/runner/run` (long: up to 10 min) |
+
+`jido::runner::run` drives `Jido.Harness` → the `pi` / `codex` / `claude` CLI. The task
+carries a *task pack* (task + recalled memory + repo rules + required REPORT shape), and the
+result's `remember:` lines are written back into Jido memory. Jido is the only owner of
+long-term memory; the CLI is a stateless executor.
+
+## Configuration
+
+| Env | Default | Meaning |
+|---|---|---|
+| `JIDO_API` | `http://100.107.149.34:4703` | Base URL of the Jido app |
+| `III_URL` | `ws://localhost:49134` | iii engine websocket |
+
+The Jido app must expose the four `/api/*` endpoints. They are plain JSON so any runtime
+(Rivet, Phoenix, a script) can satisfy the same contract — see
+[iii-rivet-worker](https://github.com/WeiYiAcc/iii-rivet-worker) for the A/B twin.
+
+## Run it
+
+```bash
+npm install
+npm run start          # tsx watch, needs III_URL pointing at an engine
+```
+
+Or add it through the project's Compose daemon:
+
+```bash
+iii call compose::add worker=./workers/jido
+```
+
+> When Compose starts the container it does not inherit your shell PATH. If `node`/`npm`
+> live in a version manager (mise, nvm, asdf), set `environment.PATH` on the container entry:
+> `"environment": {"PATH": "$HOME/.local/share/mise/installs/node/latest/bin:/usr/local/bin:/usr/bin:/bin"}`.
+> Without it the worker exits with `npm: command not found`.
+
+## Licence
+
+Apache-2.0.

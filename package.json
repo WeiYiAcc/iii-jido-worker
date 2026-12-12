@@ -1,0 +1,20 @@
+{
+  "name": "jido",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "iii worker exposing the Jido app as jido::* functions (memory, runner, health)",
+  "scripts": {
+    "build": "tsc",
+    "start": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "iii-sdk": "0.27.0",
+    "tsx": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.2.2",
+    "typescript": "^5.0.0"
+  },
+  "license": "Apache-2.0"
+}
