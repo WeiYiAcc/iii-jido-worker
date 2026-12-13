@@ -24,6 +24,10 @@ async function post(path: string, body: unknown, timeoutMs = 30_000) {
     parsed = { raw: text };
   }
   if (!res.ok) {
+    // 409 means another turn is already running on that conversation. Hand the
+    // service envelope back instead of throwing, so a caller can retry later
+    // rather than treat it as a failure.
+    if (res.status === 409) return parsed as Record<string, unknown>;
     throw new Error(`Jido ${path} -> ${res.status}: ${text.slice(0, 300)}`);
   }
   return parsed as Record<string, unknown>;
@@ -100,7 +104,7 @@ worker.registerFunction(
         conversation: {
           type: 'string',
           description:
-            'Conversation key held by the Jido service (default "default"). Reusing a key continues that thread; the reply carries conversation, thread_rev and session_entries so a caller can see how far it got.',
+            'Conversation key held by the Jido service (default "default"). Reusing a key continues that conversation: the service keeps one Harness session per key and seeds it from the Jido Thread after a restart. The reply carries turn_id, usage, tool_calls, thread_rev and session_entries. One turn at a time per key: an overlapping call returns {ok:false, error:"conversation busy..."} instead of running.',
         },
       },
       required: ['task'],

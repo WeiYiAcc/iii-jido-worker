@@ -63,3 +63,16 @@ iii call compose::add worker=./workers/jido
 ## Licence
 
 Apache-2.0.
+
+## Turn response
+
+`jido::runner::run` returns the service envelope unchanged: `ok`, `status`, `output`,
+`backend`, `conversation`, `turn_id`, `provider_session_id`, `usage`, `tool_calls`, `events`,
+`thread_rev`, `session_entries`, `session_before`, `session_after`, `saved`.
+
+`ok` is true only when the turn completed. `provider_session_id` is for auditing: resuming a
+session with it is not supported by the service (the backend replays earlier answers).
+
+One turn at a time per conversation. A `409` is returned as
+`{ok: false, error: "conversation busy: another turn is running"}` rather than thrown, so a
+caller can retry.
